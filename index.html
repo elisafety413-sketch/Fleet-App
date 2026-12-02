@@ -154,12 +154,28 @@ button.row{width:100%;text-align:left;cursor:pointer;font:inherit;color:inherit}
 .u-meta{font-size:13px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere;letter-spacing:.02em}
 .u-meta b{font-weight:600;color:var(--ink)}
 .sub .u-meta{display:block}
+
+/* v2.0 photos */
+.ver{font-family:var(--display);font-weight:700;font-size:14px;letter-spacing:.08em;color:var(--muted);border:1.5px solid var(--line);border-radius:6px;padding:0 6px;background:var(--surface)}
+.aph{margin:6px 0 4px;padding:10px;border:2px dashed var(--line);border-radius:12px;background:#FAFBFC}
+.aph-l{font-size:14px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.aph-l i{font-style:normal;text-transform:none;letter-spacing:0;font-weight:400}
+.ph{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph-t{display:contents}
+.th{position:relative;display:inline-block}
+.th img{width:84px;height:84px;object-fit:cover;border-radius:10px;border:2px solid var(--line);display:block}
+.th button{position:absolute;top:-8px;right:-8px;width:30px;height:30px;border-radius:50%;border:2px solid #fff;background:var(--bad);color:#fff;font-size:18px;line-height:1;cursor:pointer;padding:0}
+.ph-add{display:inline-flex;align-items:center;min-height:52px;background:var(--hivis);border-color:var(--hivis-line);color:var(--hivis-ink);font-weight:700;font-size:16px}
+.dph{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.dph img{width:96px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block}
+.det .grp{margin-top:6px}
+.det li>div:first-child{min-width:0}
 </style>
 
 </head><body>
 <div class="wrap">
   <header class="top">
-    <div class="brand"><span class="brand-k">Salco</span><h1>Fleet Sign-Out</h1><button class="btn ghost small" id="signoutbtn" style="margin-left:auto" hidden>Sign out</button></div>
+    <div class="brand"><span class="ver">v2.0</span><span class="brand-k">Salco</span><h1>Fleet Sign-Out</h1><button class="btn ghost small" id="signoutbtn" style="margin-left:auto" hidden>Sign out</button></div>
     <nav class="tabs" role="tablist" aria-label="Sections">
       <button role="tab" data-tab="fleet" aria-selected="true">Fleet</button>
       <button role="tab" data-tab="insp" aria-selected="false">Inspect</button>
@@ -474,8 +490,8 @@ function renderLog(){
 
 /* sheet plumbing */
 var scrim=$('#scrim'), sheet=$('#sheet');
-function openSheet(html,cls){sheet.onclick=null;sheet.oninput=null;sheet.className='sheet '+(cls||'');sheet.innerHTML=html;scrim.hidden=false;document.body.style.overflow='hidden'}
-function closeSheet(){scrim.hidden=true;sheet.innerHTML='';sheet.onclick=null;sheet.oninput=null;document.body.style.overflow=''}
+function openSheet(html,cls){sheet.onclick=null;sheet.oninput=null;sheet.onchange=null;sheet.className='sheet '+(cls||'');sheet.innerHTML=html;scrim.hidden=false;document.body.style.overflow='hidden'}
+function closeSheet(){scrim.hidden=true;sheet.innerHTML='';sheet.onclick=null;sheet.oninput=null;sheet.onchange=null;document.body.style.overflow=''}
 scrim.addEventListener('click',function(e){if(e.target===scrim)closeSheet()});
 sheet.addEventListener('click',function(e){if(e.target.closest('[data-close]'))closeSheet()});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!scrim.hidden)closeSheet()});
@@ -565,16 +581,49 @@ function unitSheet(u){
   };
 }
 
+/* photos */
+var BUCKET='fleet-photos';
+function shrink(file){return new Promise(function(res,rej){
+  var url=URL.createObjectURL(file),img=new Image();
+  img.onload=function(){
+    var M=1280,w=img.naturalWidth,h=img.naturalHeight,s=Math.min(1,M/Math.max(w,h));
+    var c=document.createElement('canvas');c.width=Math.round(w*s);c.height=Math.round(h*s);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    URL.revokeObjectURL(url);
+    c.toBlob(function(b){b?res(b):rej(new Error('Could not read that photo.'))},'image/jpeg',.72);
+  };
+  img.onerror=function(){URL.revokeObjectURL(url);rej(new Error('Could not read that photo.'))};
+  img.src=url;
+})}
+function signed(paths){
+  paths=paths.filter(Boolean);
+  if(!paths.length)return Promise.resolve({});
+  return sb.storage.from(BUCKET).createSignedUrls(paths,3600).then(function(r){
+    var m={};(r.data||[]).forEach(function(x){if(x.signedUrl)m[x.path]=x.signedUrl});return m;
+  }).catch(function(){return {}});
+}
+function recPaths(r){
+  var p=[];
+  Object.keys(r.areaPhotos||{}).forEach(function(a){p=p.concat(r.areaPhotos[a]||[])});
+  (r.items||[]).forEach(function(i){if(i.photos)p=p.concat(i.photos)});
+  return p;
+}
+function phBox(id,label){
+  return '<div class="ph" data-phbox="'+id+'"><div class="ph-t"></div><label class="btn small ph-add"><input type="file" accept="image/*" capture="environment" data-ph="'+id+'" hidden>'+esc(label)+'</label></div>';
+}
+
 /* weekly inspection */
 function inspectSheet(u){
   var groups=CHECKS[u.type]||CHECKS.Truck;
   var flat=[];groups.forEach(function(g){g[1].forEach(function(it){flat.push(it)})});
-  var ans={}, notes={}, total=flat.length;
-  var qhtml=groups.map(function(g){
-    return '<div class="grp"><h3>'+esc(g[0])+'</h3>'+g[1].map(function(it){
+  var ans={}, notes={}, P={}, total=flat.length;
+  var qhtml=groups.map(function(g,gi){
+    return '<div class="grp"><h3>'+esc(g[0])+'</h3>'+
+      '<div class="aph"><div class="aph-l">Photo of this area <i>(required)</i></div>'+phBox('a'+gi,'+ Take photo')+'</div>'+
+      g[1].map(function(it){
       return '<div class="q" data-k="'+it[0]+'"><div class="q-l">'+esc(it[1])+'</div><div class="q-b">'+
         '<button type="button" data-v="pass" aria-pressed="false">Pass</button><button type="button" data-v="fail" aria-pressed="false">Fail</button><button type="button" data-v="na" aria-pressed="false">N/A</button></div>'+
-        '<div class="q-n" hidden><input data-n="'+it[0]+'" placeholder="What is wrong?" autocomplete="off"></div></div>';
+        '<div class="q-n" hidden><input data-n="'+it[0]+'" placeholder="What is wrong?" autocomplete="off"><div class="aph-l" style="margin-top:10px">Photo of the defect <i>(required)</i></div>'+phBox('f:'+it[0],'+ Take photo')+'</div></div>';
     }).join('')+'</div>';
   }).join('');
   openSheet('<div class="sh"><div class="sh-row"><div><h2>Inspect '+esc(u.unitNo)+'</h2><p class="sub">'+esc(u.description||u.type)+vehLine(u)+'</p></div><button class="btn ghost small" data-close>Close</button></div>'+
@@ -584,11 +633,17 @@ function inspectSheet(u){
     qhtml+
     '<label class="f"><span>Other notes <i>(optional)</i></span><textarea id="f-notes"></textarea></label><p class="err" id="err" hidden></p></div>'+
     '<div class="sf"><button class="btn" id="allpass" type="button">Pass all remaining</button><button class="btn go grow" id="go" disabled>Save inspection</button></div>','tall');
+  function paintPh(id){
+    var box=sheet.querySelector('[data-phbox="'+id+'"] .ph-t');if(!box)return;
+    box.innerHTML=(P[id]||[]).map(function(p,n){return '<span class="th"><img src="'+p.url+'" alt="Photo"><button type="button" data-rmph="'+id+'" data-i="'+n+'" aria-label="Remove photo">×</button></span>'}).join('');
+  }
   function status(){
-    var n=Object.keys(ans).length, who=$('#f-insp').value.trim();
+    var n=Object.keys(ans).length, who=$('#f-insp').value.trim(), miss=0;
+    groups.forEach(function(g,gi){if(!(P['a'+gi]||[]).length)miss++});
+    flat.forEach(function(it){if(ans[it[0]]==='fail'&&!(P['f:'+it[0]]||[]).length)miss++});
     $('#bar').style.width=(n/total*100)+'%';
-    $('#cnt').textContent=n<total?n+' of '+total+' answered':(who?'Ready to save':'Add inspector name');
-    $('#go').disabled=!(n===total&&who);
+    $('#cnt').textContent=n<total?n+' of '+total+' answered':miss?miss+(miss===1?' photo':' photos')+' still needed':(who?'Ready to save':'Add inspector name');
+    $('#go').disabled=!(n===total&&who&&!miss);
   }
   function paint(q){
     var k=q.dataset.k;
@@ -596,12 +651,23 @@ function inspectSheet(u){
     $('.q-n',q).hidden=ans[k]!=='fail';
   }
   sheet.onclick=function(e){
+    var rm=e.target.closest('[data-rmph]');
+    if(rm){var id=rm.dataset.rmph,p=(P[id]||[]).splice(+rm.dataset.i,1)[0];if(p)URL.revokeObjectURL(p.url);paintPh(id);status();return}
     var b=e.target.closest('[data-v]');
     if(b){var q=b.closest('.q');ans[q.dataset.k]=b.dataset.v;paint(q);status();return}
     if(e.target.closest('#allpass')){
       sheet.querySelectorAll('.q').forEach(function(q){if(!ans[q.dataset.k]){ans[q.dataset.k]='pass';paint(q)}});
       status();
     }
+  };
+  sheet.onchange=function(e){
+    var id=e.target.dataset&&e.target.dataset.ph, f=e.target.files&&e.target.files[0];
+    if(!id||!f)return;
+    e.target.value='';
+    shrink(f).then(function(blob){
+      (P[id]=P[id]||[]).push({blob:blob,url:URL.createObjectURL(blob)});
+      paintPh(id);status();
+    }).catch(function(err){showErr(err.message||'Could not read that photo.')});
   };
   sheet.oninput=function(e){
     var n=e.target.dataset&&e.target.dataset.n;
@@ -612,23 +678,97 @@ function inspectSheet(u){
   $('#go').onclick=function(){
     var inspector=$('#f-insp').value.trim(), odoEl=$('#f-odo'), odo=odoEl&&odoEl.value?Number(odoEl.value):null;
     LS.set('inspector',inspector);
-    var items=flat.map(function(it){return {k:it[0],label:it[1],r:ans[it[0]],note:(notes[it[0]]||'').trim()}});
+    var ref=db.collection('fleet_inspections').doc(), id=ref.id, jobs=[], areaPhotos={};
+    groups.forEach(function(g,gi){
+      areaPhotos[g[0]]=(P['a'+gi]||[]).map(function(p,n){var path='insp/'+id+'/area'+gi+'-'+n+'.jpg';jobs.push([path,p.blob]);return path});
+    });
+    var items=flat.map(function(it){
+      var o={k:it[0],label:it[1],r:ans[it[0]],note:(notes[it[0]]||'').trim()};
+      if(ans[it[0]]==='fail')o.photos=(P['f:'+it[0]]||[]).map(function(p,n){var path='insp/'+id+'/fail-'+it[0]+'-'+n+'.jpg';jobs.push([path,p.blob]);return path});
+      return o;
+    });
     var fails=items.filter(function(i){return i.r==='fail'});
-    var rec={unitId:u.id,unitNo:u.unitNo,type:u.type,at:new Date().toISOString(),day:todayStr(),inspector:inspector,odometer:odo,items:items,fails:fails.length,notes:$('#f-notes').value.trim()};
+    var rec={unitId:u.id,unitNo:u.unitNo,type:u.type,at:new Date().toISOString(),day:todayStr(),inspector:inspector,odometer:odo,items:items,areaPhotos:areaPhotos,fails:fails.length,notes:$('#f-notes').value.trim()};
     var patch={lastInspection:todayStr(),lastResult:fails.length?'fail':'pass',lastDefects:fails.map(function(i){return i.note?i.label+' ('+i.note+')':i.label}).join('; ')};
     if(odo!=null)patch.odometer=odo;
     run(function(){
-      return db.collection('fleet_inspections').doc().set(rec).then(function(){return db.doc('fleet_units/'+u.id).update(patch)}).then(closeSheet);
+      var done=0,btn=$('#go');
+      btn.textContent='Uploading 0 of '+jobs.length+'…';
+      return Promise.all(jobs.map(function(j){
+        return sb.storage.from(BUCKET).upload(j[0],j[1],{contentType:'image/jpeg',upsert:true}).then(function(r){
+          if(r.error)throw r.error;
+          done++;btn.textContent='Uploading '+done+' of '+jobs.length+'…';
+        });
+      })).then(function(){return ref.set(rec)})
+        .then(function(){return db.doc('fleet_units/'+u.id).update(patch)})
+        .then(function(){Object.keys(P).forEach(function(k){P[k].forEach(function(p){URL.revokeObjectURL(p.url)})});closeSheet()})
+        .catch(function(err){btn.textContent='Save inspection';throw err});
     });
   };
 }
+
+/* inspection detail + report */
+function chipFor(v){return v==='pass'?'<span class="chip c-go">Pass</span>':v==='fail'?'<span class="chip c-bad">Fail</span>':'<span class="chip c-mute">N/A</span>'}
+function thumbs(paths,m,cls){
+  var h=(paths||[]).filter(function(p){return m[p]}).map(function(p){return '<a href="'+esc(m[p])+'" target="_blank" rel="noopener"><img src="'+esc(m[p])+'" alt="Photo"></a>'}).join('');
+  return h?'<div class="'+(cls||'dph')+'">'+h+'</div>':'';
+}
 function inspDetailSheet(r){
+  var groups=CHECKS[r.type]||CHECKS.Truck;
   var fails=(r.items||[]).filter(function(i){return i.r==='fail'});
-  var tag=function(v){return v==='pass'?'<span class="chip c-go">Pass</span>':v==='fail'?'<span class="chip c-bad">Fail</span>':'<span class="chip c-mute">N/A</span>'};
-  openSheet('<div class="sh"><div class="sh-row"><div><h2>'+esc(r.unitNo)+' · '+esc(fmtDay(r.day))+'</h2><p class="sub">'+esc(r.inspector||'')+(r.odometer?' · '+Number(r.odometer).toLocaleString('en-US')+' km':'')+'</p></div><button class="btn ghost small" data-close>Close</button></div></div>'+
-    '<div class="sb det">'+(fails.length?'<div class="note bad"><b>'+fails.length+(fails.length===1?' defect':' defects')+'</b><br>'+fails.map(function(i){return esc(i.label)+(i.note?': '+esc(i.note):'')}).join('<br>')+'</div>':'<p class="note good">No defects found.</p>')+
-    (r.notes?'<p>'+esc(r.notes)+'</p>':'')+
-    '<ul>'+(r.items||[]).map(function(i){return '<li><span class="ln">'+esc(i.label)+'</span>'+tag(i.r)+'</li>'}).join('')+'</ul></div>','tall');
+  signed(recPaths(r)).then(function(m){
+    var body=(fails.length?'<div class="note bad"><b>'+fails.length+(fails.length===1?' defect':' defects')+'</b><br>'+fails.map(function(i){return esc(i.label)+(i.note?': '+esc(i.note):'')}).join('<br>')+'</div>':'<p class="note good">No defects found.</p>')+
+      (r.notes?'<p>'+esc(r.notes)+'</p>':'');
+    groups.forEach(function(g){
+      var its=(r.items||[]).filter(function(i){return g[1].some(function(x){return x[0]===i.k})});
+      body+='<div class="grp"><h3>'+esc(g[0])+'</h3>'+thumbs((r.areaPhotos||{})[g[0]],m)+'<ul>'+its.map(function(i){
+        return '<li><div><span class="ln">'+esc(i.label)+'</span>'+(i.r==='fail'&&i.note?'<div class="sub">'+esc(i.note)+'</div>':'')+thumbs(i.photos,m)+'</div>'+chipFor(i.r)+'</li>';
+      }).join('')+'</ul></div>';
+    });
+    openSheet('<div class="sh"><div class="sh-row"><div><h2>'+esc(r.unitNo)+' · '+esc(fmtDay(r.day))+'</h2><p class="sub">'+esc(r.inspector||'')+(r.odometer?' · '+Number(r.odometer).toLocaleString('en-US')+' km':'')+'</p></div><button class="btn ghost small" data-close>Close</button></div></div>'+
+      '<div class="sb det">'+body+'</div>'+
+      '<div class="sf"><button class="btn" data-close>Close</button><button class="btn hv grow" id="rep">Report (print / PDF)</button></div>','tall');
+    $('#rep').onclick=function(){openReport(r,m)};
+  });
+}
+function openReport(r,m0){
+  var w=window.open('','_blank');
+  if(!w){banner('Pop-ups are blocked. Allow pop-ups for this page to open the report.');return}
+  w.document.write('<p style="font:16px sans-serif">Building report…</p>');
+  var u=unitById(r.unitId)||{};
+  signed(recPaths(r)).then(function(m){
+    var groups=CHECKS[r.type]||CHECKS.Truck;
+    var fails=(r.items||[]).filter(function(i){return i.r==='fail'});
+    function imgs(paths,cls){return (paths||[]).filter(function(p){return m[p]}).map(function(p){return '<img class="'+cls+'" src="'+esc(m[p])+'">'}).join('')}
+    var h='<!doctype html><html><head><meta charset="utf-8"><title>Inspection '+esc(r.unitNo)+' '+esc(r.day)+'</title><style>'+
+      '@page{margin:14mm}*{box-sizing:border-box}body{font:11pt/1.35 Arial,Helvetica,sans-serif;color:#14181F;margin:0}'+
+      'h1{font-size:20pt;margin:0}h2{font-size:13pt;margin:18px 0 6px;padding-bottom:3px;border-bottom:2px solid #FFD60A;text-transform:uppercase;letter-spacing:.04em}'+
+      '.hd{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #14181F;padding-bottom:8px;margin-bottom:10px}'+
+      '.k{background:#FFD60A;padding:1px 8px;font-weight:700;letter-spacing:.12em;font-size:10pt;text-transform:uppercase}'+
+      'table{width:100%;border-collapse:collapse}td,th{padding:4px 6px;border:1px solid #DDE2E9;text-align:left;vertical-align:top;font-size:10.5pt}th{background:#F4F6F9;width:22%}'+
+      '.res{font-weight:700;padding:2px 10px;border-radius:99px}.p{background:#DCFCE7;color:#15803D}.f{background:#FEE2E2;color:#DC2626}.n{background:#EEE;color:#555}'+
+      '.big{width:48%;max-height:9cm;object-fit:contain;border:1px solid #DDE2E9;margin:6px 1% 0 0;vertical-align:top}'+
+      '.def{border:2px solid #DC2626;padding:8px;margin:8px 0;page-break-inside:avoid}.def b{color:#DC2626}'+
+      '.area{page-break-inside:avoid}.sig{margin-top:28px;display:flex;gap:30px}.sig div{flex:1;border-top:1px solid #14181F;padding-top:4px;font-size:10pt}'+
+      '</style></head><body>'+
+      '<div class="hd"><div><span class="k">Salco</span><h1>Vehicle Inspection Report</h1></div><div style="text-align:right"><b>Unit '+esc(r.unitNo)+'</b><br>'+esc(r.day)+'</div></div>'+
+      '<table><tr><th>Unit</th><td>'+esc(r.unitNo)+(u.description?' · '+esc(u.description):'')+'</td><th>Inspector</th><td>'+esc(r.inspector||'')+'</td></tr>'+
+      '<tr><th>Plate</th><td>'+esc(u.plate||'')+'</td><th>Odometer</th><td>'+(r.odometer?Number(r.odometer).toLocaleString('en-US')+' km':'')+'</td></tr>'+
+      '<tr><th>VIN</th><td>'+esc(u.vin||'')+'</td><th>Result</th><td><span class="res '+(fails.length?'f':'p')+'">'+(fails.length?fails.length+(fails.length===1?' defect':' defects'):'Pass, no defects')+'</span></td></tr></table>';
+    if(fails.length){
+      h+='<h2>Defects</h2>'+fails.map(function(i){return '<div class="def"><b>'+esc(i.label)+'</b>'+(i.note?'<div>'+esc(i.note)+'</div>':'')+'<div>'+imgs(i.photos,'big')+'</div></div>'}).join('');
+    }
+    if(r.notes)h+='<h2>Notes</h2><p>'+esc(r.notes)+'</p>';
+    groups.forEach(function(g){
+      var its=(r.items||[]).filter(function(i){return g[1].some(function(x){return x[0]===i.k})});
+      h+='<div class="area"><h2>'+esc(g[0])+'</h2><div>'+imgs((r.areaPhotos||{})[g[0]],'big')+'</div><table style="margin-top:8px">'+its.map(function(i){
+        return '<tr><td>'+esc(i.label)+(i.r==='fail'&&i.note?'<br><i>'+esc(i.note)+'</i>':'')+'</td><td style="width:70px"><span class="res '+(i.r==='pass'?'p':i.r==='fail'?'f':'n')+'">'+(i.r==='pass'?'Pass':i.r==='fail'?'Fail':'N/A')+'</span></td></tr>';
+      }).join('')+'</table></div>';
+    });
+    h+='<div class="sig"><div>Inspector signature</div><div>Reviewed by / date</div></div>'+
+      '<script>window.addEventListener("load",function(){setTimeout(function(){window.print()},400)})<\/script></body></html>';
+    w.document.open();w.document.write(h);w.document.close();
+  });
 }
 
 /* events */
@@ -688,6 +828,7 @@ db={
 };
 function errText(e){
   var m=(e&&(e.message||e.code))||'';
+  if(e&&e.__isStorageError)return 'Photo upload failed: '+m+'. If it says bucket not found or policy, the photo storage setup SQL still needs to be run in Supabase.';
   if(/jwt|auth|401|403|permission|policy/i.test(m))return 'You are signed out. Reload the page and sign in again.';
   return 'Could not save. Check your connection and try again.';
 }
